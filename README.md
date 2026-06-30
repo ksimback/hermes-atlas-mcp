@@ -7,6 +7,7 @@ Ask your AI assistant things like:
 - "Search Hermes Atlas for memory providers"
 - "What does the hermes-atlas catalog say about the hermes-agent project?"
 - "List the top skills for Hermes Agent"
+- "Find Hermes Agent plugins for X/Twitter workflows like Hermes Tweet"
 - "Get the Hermes beginner's guide"
 - "Ask the atlas: what's the difference between Hermes Agent and Claude Code?"
 
