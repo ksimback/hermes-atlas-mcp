@@ -1,6 +1,6 @@
 {
   "name": "hermes-atlas-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "mcpName": "io.github.ksimback/hermes-atlas-mcp",
   "description": "MCP server exposing the Hermes Atlas ecosystem catalog (100+ Hermes Agent tools, skills, plugins) to Claude Desktop, Cursor, Continue, and any MCP-aware client.",
   "type": "module",
@@ -17,7 +17,9 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "start": "node dist/index.js",
-    "prepublishOnly": "npm run build"
+    "test": "npm run build && node --test test/*.test.mjs",
+    "smoke": "npm run build && node smoke-test.mjs",
+    "prepublishOnly": "npm test && npm run smoke"
   },
   "keywords": [
     "mcp",

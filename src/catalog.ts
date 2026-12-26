@@ -6,7 +6,7 @@
  * fast (the catalog gains repos weekly).
  */
 
-const SITE_URL = "https://hermesatlas.com";
+export const SITE_URL = "https://hermesatlas.com";
 const TTL_MS = 60 * 60 * 1000; // 1h
 
 export interface Repo {
@@ -23,10 +23,6 @@ export interface Repo {
 export interface Summary {
   summary: string;
   highlights: string[];
-  readmeHash?: string;
-  generatedAt?: string;
-  model?: string;
-  audit?: string;
 }
 
 export interface List {
@@ -38,46 +34,26 @@ export interface List {
 
 export interface ListSummary {
   entries: Record<string, string>;
-  generatedAt?: string;
-  version?: number;
 }
 
-interface CacheEntry<T> {
-  value: T;
-  fetchedAt: number;
-}
+const cache = new Map<string, { value: unknown; fetchedAt: number }>();
 
-const cache: Record<string, CacheEntry<unknown>> = {};
-
-async function fetchJson<T>(path: string): Promise<T> {
+async function fetchCached<T>(path: string, parse: (res: Response) => Promise<T>): Promise<T> {
   const url = `${SITE_URL}${path}`;
-  const cached = cache[url];
+  const cached = cache.get(url);
   if (cached && Date.now() - cached.fetchedAt < TTL_MS) {
     return cached.value as T;
   }
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   if (!res.ok) {
     throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
   }
-  const value = (await res.json()) as T;
-  cache[url] = { value, fetchedAt: Date.now() };
+  const value = await parse(res);
+  cache.set(url, { value, fetchedAt: Date.now() });
   return value;
 }
 
-async function fetchText(path: string): Promise<string> {
-  const url = `${SITE_URL}${path}`;
-  const cached = cache[url];
-  if (cached && Date.now() - cached.fetchedAt < TTL_MS) {
-    return cached.value as string;
-  }
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch ${url}: HTTP ${res.status}`);
-  }
-  const value = await res.text();
-  cache[url] = { value, fetchedAt: Date.now() };
-  return value;
-}
+const fetchJson = <T>(path: string) => fetchCached<T>(path, (res) => res.json() as Promise<T>);
 
 export function loadRepos(): Promise<Repo[]> {
   return fetchJson<Repo[]>("/data/repos.json");
@@ -96,17 +72,18 @@ export function loadListSummaries(): Promise<Record<string, ListSummary>> {
 }
 
 export function loadEcosystemMarkdown(): Promise<string> {
-  return fetchText("/ECOSYSTEM.md");
+  return fetchCached("/ECOSYSTEM.md", (res) => res.text());
 }
 
-export function loadLlmsFull(): Promise<string> {
-  return fetchText("/llms-full.txt");
-}
+// Every project here is about Hermes, so the word says nothing about relevance.
+const STOPWORDS = new Set(
+  "an and are as at best by can do for from hermes how in is it me of on or some that the there to what which with".split(" "),
+);
 
 /**
  * Lightweight relevance search over the catalog (name/description/summary/category).
- * Not BM25 — ranked by presence of match terms with a small bonus for title hits
- * and official/high-star projects. Good enough for an MVP; can swap for BM25 later.
+ * Ranked by presence of match terms with a small bonus for title hits and
+ * official/high-star projects.
  */
 export function searchRepos(
   repos: Repo[],
@@ -115,14 +92,19 @@ export function searchRepos(
   options: { category?: string; limit?: number } = {},
 ): Array<Repo & { score: number; summary?: string }> {
   const limit = options.limit ?? 10;
-  const terms = query
-    .toLowerCase()
-    .split(/\s+/)
-    .filter((t) => t.length > 1);
+  const words = (query.toLowerCase().match(/[\p{L}\p{N}]+(?:[-_.][\p{L}\p{N}]+)*/gu) ?? []).filter(
+    (word) => word.length > 1,
+  );
+  const meaningful = words.filter((word) => !STOPWORDS.has(word));
+  const terms = (meaningful.length > 0 ? meaningful : words).map((word) => ({
+    word,
+    // Start of a word only, so "bot" finds "bots" but not "robotics".
+    pattern: new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/\./g, "\\.")}`, "gu"),
+  }));
 
   if (terms.length === 0) return [];
 
-  const scored = repos
+  return repos
     .filter((r) => !options.category || r.category === options.category)
     .map((r) => {
       const key = `${r.owner}/${r.repo}`;
@@ -139,10 +121,9 @@ export function searchRepos(
       const name = `${r.owner}/${r.repo}`.toLowerCase();
 
       let score = 0;
-      for (const t of terms) {
-        if (name.includes(t)) score += 5;
-        const matches = haystack.split(t).length - 1;
-        if (matches > 0) score += Math.min(matches, 3);
+      for (const { word, pattern } of terms) {
+        if (name.includes(word)) score += 5;
+        score += Math.min(haystack.match(pattern)?.length ?? 0, 3);
       }
 
       if (score > 0 && r.official) score += 1;
@@ -156,6 +137,4 @@ export function searchRepos(
       return (b.stars || 0) - (a.stars || 0);
     })
     .slice(0, limit);
-
-  return scored;
 }

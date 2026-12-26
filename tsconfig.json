@@ -7,16 +7,10 @@
     "rootDir": "./src",
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "declaration": false,
-    "sourceMap": false,
     "noImplicitAny": true,
     "strictNullChecks": true,
     "strictFunctionTypes": false,
-    "strictBindCallApply": true,
-    "alwaysStrict": true
+    "strictBindCallApply": true
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["src/**/*"]
 }
