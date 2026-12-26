@@ -1,21 +1,7 @@
 #!/usr/bin/env node
-/**
- * hermes-atlas-mcp — MCP server exposing the Hermes Atlas ecosystem catalog.
- *
- * Tools:
- *   search_projects   — keyword search over 100+ Hermes Agent projects
- *   get_project       — fetch a specific project's summary + metadata
- *   list_by_category  — ranked list of projects matching a curated list
- *   get_guide         — fetch a guide page (install, vs-claude-code, hub)
- *   ask_atlas         — delegate a free-form question to the site's RAG endpoint
- *
- * Resources:
- *   hermes-atlas://repos      — full catalog JSON
- *   hermes-atlas://summaries  — AI-generated summaries JSON
- *   hermes-atlas://lists      — curated lists JSON
- *   hermes-atlas://ecosystem  — ECOSYSTEM.md overview
- */
+/** hermes-atlas-mcp — MCP server exposing the Hermes Atlas ecosystem catalog. */
 
+import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -26,27 +12,21 @@ import {
   loadListSummaries,
   loadEcosystemMarkdown,
   searchRepos,
+  SITE_URL,
 } from "./catalog.js";
 import { runInstall, runUninstall, printUsage } from "./install.js";
 
-// ── Subcommand dispatch ──────────────────────────────────────────────────
-//
-// When invoked with a subcommand (install/uninstall/help), run that flow
-// and exit. With no args the file falls through to the MCP stdio server
-// (backwards-compatible default). Handled in main() below.
-const subcommand = process.argv[2];
+const { version } = createRequire(import.meta.url)("../package.json");
 
-const SITE_URL = "https://hermesatlas.com";
+const server = new McpServer({ name: "hermes-atlas-mcp", version });
 
-const server = new McpServer({
-  name: "hermes-atlas-mcp",
-  version: "0.1.0",
-});
+const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
+const failure = (text: string) => ({ ...reply(text), isError: true });
 
 // ── Tools ────────────────────────────────────────────────────────────────
 
 // Suppress TS2589 "excessively deep" errors from zod shape inference in SDK 1.29.
-// The runtime is verified by smoke-test.mjs; the errors are a known TS inference
+// The runtime is verified by test/server.test.mjs; the errors are a known TS inference
 // limit, not a real bug.
 
 // @ts-expect-error TS2589 zod+SDK depth inference
@@ -67,14 +47,9 @@ server.registerTool(
     const results = searchRepos(repos, summaries, query, { category, limit });
 
     if (results.length === 0) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `No projects matched "${query}"${category ? ` in category "${category}"` : ""}. Try a broader term or drop the category filter.`,
-          },
-        ],
-      };
+      return reply(
+        `No projects matched "${query}"${category ? ` in category "${category}"` : ""}. Try a broader term or drop the category filter.`,
+      );
     }
 
     const lines = [
@@ -89,7 +64,7 @@ server.registerTool(
       }),
     ];
 
-    return { content: [{ type: "text", text: lines.join("\n") }] };
+    return reply(lines.join("\n"));
   },
 );
 
@@ -111,15 +86,9 @@ server.registerTool(
     );
 
     if (!found) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Project ${owner}/${repo} not found in the Hermes Atlas catalog. Use search_projects to discover what's available.`,
-          },
-        ],
-        isError: true,
-      };
+      return failure(
+        `Project ${owner}/${repo} not found in the Hermes Atlas catalog. Use search_projects to discover what's available.`,
+      );
     }
 
     const key = `${found.owner}/${found.repo}`;
@@ -142,7 +111,7 @@ server.registerTool(
       lines.push("", "## Highlights", ...summary.highlights.map((h) => `- ${h}`));
     }
 
-    return { content: [{ type: "text", text: lines.join("\n") }] };
+    return reply(lines.join("\n"));
   },
 );
 
@@ -165,15 +134,7 @@ server.registerTool(
 
     const list = lists.find((l) => l.slug === slug);
     if (!list) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `List "${slug}" not found. Available: ${lists.map((l) => l.slug).join(", ")}.`,
-          },
-        ],
-        isError: true,
-      };
+      return failure(`List "${slug}" not found. Available: ${lists.map((l) => l.slug).join(", ")}.`);
     }
 
     const matched = repos
@@ -199,7 +160,7 @@ server.registerTool(
       }),
     ];
 
-    return { content: [{ type: "text", text: lines.join("\n") }] };
+    return reply(lines.join("\n"));
   },
 );
 
@@ -219,28 +180,17 @@ server.registerTool(
       install: "/guide/install/",
       "vs-claude-code": "/guide/vs-claude-code/",
     };
-    if (!(slug in urlMap)) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `Unknown guide slug "${slug}". Valid slugs: hub, install, vs-claude-code.`,
-          },
-        ],
-        isError: true,
-      };
+    if (!Object.hasOwn(urlMap, slug)) {
+      return failure(`Unknown guide slug "${slug}". Valid slugs: ${Object.keys(urlMap).join(", ")}.`);
     }
     const url = `${SITE_URL}${urlMap[slug]}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) {
-      return {
-        content: [{ type: "text", text: `Failed to fetch guide: HTTP ${res.status}` }],
-        isError: true,
-      };
+      return failure(`Failed to fetch guide: HTTP ${res.status}`);
     }
     const html = await res.text();
-    const article = html.match(/<article[^>]*id="main"[^>]*>([\s\S]*?)<\/article>/);
-    const body = article ? article[1] : html;
+    const article = html.match(/<(main|article)\b[^>]*id="main"[^>]*>([\s\S]*?)<\/\1>/);
+    const body = article ? article[2] : html;
     const text = body
       .replace(/<script[\s\S]*?<\/script>/gi, "")
       .replace(/<style[\s\S]*?<\/style>/gi, "")
@@ -256,14 +206,7 @@ server.registerTool(
       .replace(/\n\s*\n\s*\n+/g, "\n\n")
       .trim();
 
-    return {
-      content: [
-        {
-          type: "text",
-          text: `# Guide: ${slug}\nCanonical URL: ${url}\n\n${text}`,
-        },
-      ],
-    };
+    return reply(`# Guide: ${slug}\nCanonical URL: ${url}\n\n${text}`);
   },
 );
 
@@ -272,9 +215,9 @@ server.registerTool(
   {
     title: "Ask Hermes Atlas (free-form RAG)",
     description:
-      "Ask a free-form natural-language question about the Hermes Agent ecosystem. Delegates to the Hermes Atlas RAG endpoint which searches across repos, summaries, guides, and the ECOSYSTEM.md overview, then returns a cited answer. Good for questions like 'What's the best memory provider for production?' or 'How does Hermes compare to Claude Code?'.",
+      "Ask a free-form natural-language question (up to 2,000 characters) about the Hermes Agent ecosystem. Delegates to the Hermes Atlas RAG endpoint which searches across repos, summaries, guides, and the ECOSYSTEM.md overview, then returns a cited answer. Good for questions like 'What's the best memory provider for production?' or 'How does Hermes compare to Claude Code?'.",
     inputSchema: {
-      question: z.string(),
+      question: z.string().min(1).max(2000),
     },
   },
   async ({ question }) => {
@@ -282,146 +225,84 @@ server.registerTool(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: question, history: [] }),
+      signal: AbortSignal.timeout(90_000),
     });
 
     if (!res.ok) {
-      return {
-        content: [
-          {
-            type: "text",
-            text: `ask_atlas failed: HTTP ${res.status}. Try search_projects instead.`,
-          },
-        ],
-        isError: true,
-      };
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      return failure(
+        `ask_atlas failed: ${body?.error ?? `HTTP ${res.status}`} You can still use search_projects.`,
+      );
     }
 
-    // /api/chat streams SSE; concatenate text chunks.
-    const body = await res.text();
-    const lines = body.split("\n");
-    const pieces: string[] = [];
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      const payload = line.slice(6);
-      if (payload === "[DONE]") break;
-      try {
-        const evt = JSON.parse(payload);
-        if (typeof evt.text === "string") pieces.push(evt.text);
-        else if (typeof evt.content === "string") pieces.push(evt.content);
-      } catch {
-        // Non-JSON SSE line — skip.
-      }
-    }
+    // The endpoint streams plain text and ends with a metadata trailer. While
+    // it is still thinking it sends zero-width spaces to keep the connection open.
+    const raw = (await res.text()).replaceAll("\u200B", "");
+    const trailer = raw.match(/\u200E__META__(.*?)__META__\u200E/s);
+    const sources: Array<{ label: string; url: string }> = trailer ? JSON.parse(trailer[1]).sources ?? [] : [];
+    const answer = raw.replace(trailer?.[0] ?? "", "").trim();
+    if (!answer) return failure("ask_atlas returned an empty answer. You can still use search_projects.");
 
-    const answer = pieces.join("").trim() || body.trim();
-    return {
-      content: [{ type: "text", text: answer || "(empty response from ask_atlas)" }],
-    };
+    const links = sources.map((s) => `- [${s.label}](${s.url})`);
+    return reply(links.length > 0 ? `${answer}\n\nSources:\n${links.join("\n")}` : answer);
   },
 );
 
 // ── Resources ────────────────────────────────────────────────────────────
 
-server.registerResource(
-  "hermes-atlas-repos",
-  "hermes-atlas://repos",
+const json = async (value: Promise<unknown>) => JSON.stringify(await value, null, 2);
+
+const resources = [
   {
-    title: "Hermes Atlas — full repo catalog",
+    id: "repos",
+    title: "full repo catalog",
     description:
       "Full JSON catalog of every project tracked by Hermes Atlas (owner, repo, stars, category, description, URL).",
     mimeType: "application/json",
+    load: () => json(loadRepos()),
   },
-  async (uri) => {
-    const repos = await loadRepos();
-    return {
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify(repos, null, 2),
-        },
-      ],
-    };
-  },
-);
-
-server.registerResource(
-  "hermes-atlas-summaries",
-  "hermes-atlas://summaries",
   {
-    title: "Hermes Atlas — AI-generated project summaries",
-    description:
-      "Prose summary and highlights per project, generated from the GitHub README via LLM.",
+    id: "summaries",
+    title: "AI-generated project summaries",
+    description: "Prose summary and highlights per project, generated from the GitHub README via LLM.",
     mimeType: "application/json",
+    load: () => json(loadSummaries()),
   },
-  async (uri) => {
-    const summaries = await loadSummaries();
-    return {
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify(summaries, null, 2),
-        },
-      ],
-    };
-  },
-);
-
-server.registerResource(
-  "hermes-atlas-lists",
-  "hermes-atlas://lists",
   {
-    title: "Hermes Atlas — curated lists",
-    description:
-      "The six editorial lists (best-memory-providers, top-skills, etc.) with category filters.",
+    id: "lists",
+    title: "curated lists",
+    description: "The six editorial lists (best-memory-providers, top-skills, etc.) with category filters.",
     mimeType: "application/json",
+    load: () => json(loadLists()),
   },
-  async (uri) => {
-    const lists = await loadLists();
-    return {
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify(lists, null, 2),
-        },
-      ],
-    };
-  },
-);
-
-server.registerResource(
-  "hermes-atlas-ecosystem",
-  "hermes-atlas://ecosystem",
   {
-    title: "Hermes Atlas — ECOSYSTEM.md overview",
+    id: "ecosystem",
+    title: "ECOSYSTEM.md overview",
     description:
       "The hand-curated narrative overview of the Hermes Agent ecosystem. Best starting point for 'what is Hermes and what's in the ecosystem' questions.",
     mimeType: "text/markdown",
+    load: loadEcosystemMarkdown,
   },
-  async (uri) => {
-    const md = await loadEcosystemMarkdown();
-    return {
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "text/markdown",
-          text: md,
-        },
-      ],
-    };
-  },
-);
+];
+
+for (const { id, title, description, mimeType, load } of resources) {
+  server.registerResource(
+    `hermes-atlas-${id}`,
+    `hermes-atlas://${id}`,
+    { title: `Hermes Atlas — ${title}`, description, mimeType },
+    async (uri) => ({ contents: [{ uri: uri.href, mimeType, text: await load() }] }),
+  );
+}
 
 // ── Run ──────────────────────────────────────────────────────────────────
 
 async function main() {
+  const subcommand = process.argv[2];
   if (subcommand === "install") {
-    process.exit(await runInstall(process.argv.slice(3)));
+    process.exit(runInstall(process.argv.slice(3)));
   }
   if (subcommand === "uninstall") {
-    process.exit(await runUninstall(process.argv.slice(3)));
+    process.exit(runUninstall(process.argv.slice(3)));
   }
   if (subcommand === "--help" || subcommand === "-h" || subcommand === "help") {
     printUsage();

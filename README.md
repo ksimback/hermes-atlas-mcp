@@ -12,7 +12,7 @@ Ask your AI assistant things like:
 
 All catalog data is fetched live from hermesatlas.com (cached in-memory for 1 hour), so tool answers reflect the current ecosystem, not a stale snapshot.
 
-> **Status:** 0.x, experimental. Breaking changes may happen before 1.0. Batch releases weekly.
+> **Status:** 0.x, experimental. Breaking changes may happen before 1.0.
 
 ## Install
 
@@ -25,8 +25,8 @@ npx -y hermes-atlas-mcp install --client claude-desktop
 Replace `claude-desktop` with `cursor` or `claude-code` as needed. The installer finds the right config file for your OS, merges in the `hermes-atlas` entry without touching your other MCP servers, and tells you what to do next.
 
 Other flags:
-- `--print` — dry-run (shows the diff, writes nothing)
-- `--force` — overwrite an existing `hermes-atlas` entry without prompting
+- `--print` — dry run: shows the `hermes-atlas` entry it would add or replace, writes nothing
+- `--force` — overwrite an existing `hermes-atlas` entry (without it, an existing entry is left unchanged)
 
 To remove:
 
@@ -102,10 +102,9 @@ node dist/index.js    # stdio server, pipe JSON-RPC to test
 ## Development
 
 ```bash
-npm install
 npm run dev     # tsc --watch
-npm run build   # tsc
-npm start       # runs dist/index.js on stdio
+npm test        # build, then run the tests offline
+npm run smoke   # build, then check every tool against hermesatlas.com
 ```
 
 ## License
